@@ -53,12 +53,14 @@ class NaukriConnector(BaseConnector):
     async def _check_logged_in(self) -> bool:
         """Check if user is logged into Naukri."""
         try:
-            await self._page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=15000)
-            await self._page.wait_for_timeout(2000)
-            url = self._page.url
-            if "login" in url.lower() or "register" in url.lower():
+            await self._page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=20000)
+            await self._page.wait_for_timeout(3000)
+            clean_path = self._page.url.split("?")[0].lower()
+            if "/login" in clean_path or "/register" in clean_path or "nlogin" in clean_path:
                 return False
-            profile_el = await self._page.query_selector(".widgetHead, .profileHead, [class*='profile']")
+            if "/mnjuser/profile" in clean_path:
+                return True
+            profile_el = await self._page.query_selector(".widgetHead, .profileHead, .lazy-profile-header, [class*='resumeHeadline']")
             return profile_el is not None
         except Exception:
             return False
@@ -70,22 +72,21 @@ class NaukriConnector(BaseConnector):
             return True
 
         print(f"\n[Browser Action Required] Chromium window is open.")
-        print(f"Please log in to your Naukri account (waiting up to {timeout_seconds}s)...")
-        await self._page.goto("https://www.naukri.com/nlogin/login", wait_until="domcontentloaded")
+        print(f"Please log into your Naukri account in the Chromium window (waiting up to {timeout_seconds}s)...")
+        await self._page.goto("https://www.naukri.com/nlogin/login?URL=//www.naukri.com/mnjuser/profile", wait_until="domcontentloaded")
 
         start_time = asyncio.get_event_loop().time()
         while asyncio.get_event_loop().time() - start_time < timeout_seconds:
             await self._page.wait_for_timeout(3000)
-            url = self._page.url.lower()
-            if "profile" in url or "homepage" in url or "my-naukri" in url:
-                # User has logged in, check profile page
-                if await self._check_logged_in():
+            clean_path = self._page.url.split("?")[0].lower()
+            if "nlogin" not in clean_path and "/login" not in clean_path and "/register" not in clean_path:
+                if "/mnjuser/profile" in clean_path or "my-naukri" in clean_path or "homepage" in clean_path:
                     print("[Success] Logged in to Naukri!")
+                    # Ensure we are on the profile page
+                    if "/mnjuser/profile" not in self._page.url:
+                        await self._page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded")
+                        await self._page.wait_for_timeout(3000)
                     return True
-            profile_el = await self._page.query_selector(".widgetHead, .profileHead")
-            if profile_el:
-                print("[Success] Logged in to Naukri!")
-                return True
 
         return False
 
