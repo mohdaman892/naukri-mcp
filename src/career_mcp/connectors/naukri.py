@@ -220,12 +220,12 @@ class NaukriConnector(BaseConnector):
         await page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=25000)
         await page.wait_for_timeout(3000)
 
-        # Click edit on resume headline section using exact verified selector
+        # Click edit on resume headline section using JS click to bypass hover-only visibility
         edit_btn = await page.query_selector('span[aria-label="Edit resume headline"], .widgetHead:has-text("Resume headline") .edit')
         if not edit_btn:
             return {"success": False, "message": "Could not find headline edit button.", "status": "unsupported"}
 
-        await edit_btn.click()
+        await edit_btn.evaluate('e => e.click()')
         await page.wait_for_timeout(1500)
 
         textarea = await page.query_selector(".fue__text-container textarea, textarea")
@@ -284,7 +284,7 @@ class NaukriConnector(BaseConnector):
         if not edit_btn:
             return {"success": False, "message": "Could not find skills edit button.", "status": "unsupported"}
 
-        await edit_btn.click()
+        await edit_btn.evaluate('e => e.click()')
         await page.wait_for_timeout(2000)
 
         # Wipe existing stale skill chips using exact verified close buttons
