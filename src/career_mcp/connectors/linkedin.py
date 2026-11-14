@@ -15,17 +15,38 @@ from ..models import (
 from ..config import load_config
 
 
+PLAYWRIGHT_DATA_DIR = Path("playwright-data")
+
+
 class LinkedInConnector(BaseConnector):
     name = "linkedin"
-    description = "LinkedIn professional profile (via data export or URL)"
+    description = "LinkedIn professional profile (via data export or authorized browser access)"
 
     def __init__(self):
         self._config = load_config()
+        self._context = None
+        self._page = None
 
     async def is_available(self) -> bool:
         export_path = self._config.linkedin_export_path
         url = self._config.linkedin_url
         return bool(export_path and Path(export_path).exists()) or bool(url)
+
+    async def _ensure_browser(self):
+        """Launch or reuse a persistent Playwright browser context."""
+        if self._page and not self._page.is_closed():
+            return
+
+        from playwright.async_api import async_playwright
+
+        pw = await async_playwright().start()
+        PLAYWRIGHT_DATA_DIR.mkdir(exist_ok=True)
+        self._context = await pw.chromium.launch_persistent_context(
+            user_data_dir=str(PLAYWRIGHT_DATA_DIR),
+            headless=False,
+            args=["--disable-blink-features=AutomationControlled"],
+        )
+        self._page = self._context.pages[0] if self._context.pages else await self._context.new_page()
 
     async def fetch(self, **kwargs) -> ConnectorResult:
         result = ConnectorResult(source_name=self.name)
@@ -34,23 +55,113 @@ class LinkedInConnector(BaseConnector):
         if export_path and Path(export_path).exists():
             return await self._import_export(Path(export_path), result)
 
-        # Without export, we can only note the URL is configured
-        url = self._config.linkedin_url
-        if url:
-            result.profile.name = ""
-            result.error = (
-                "LinkedIn data export not found. To use this connector:\n"
-                "1. Go to LinkedIn Settings > Data Privacy > Get a copy of your data\n"
-                "2. Request your data and download the ZIP\n"
-                "3. Set LINKEDIN_EXPORT_PATH in .env to the ZIP or extracted folder path\n"
-                f"Profile URL configured: {url}"
-            )
-            result.success = False
-        else:
+        url = kwargs.get("url") or self._config.linkedin_url
+        if not url:
             result.success = False
             result.error = "No LinkedIn URL or export path configured."
+            return result
 
-        return result
+        # Attempt authorized browser access
+        try:
+            await self._ensure_browser()
+            await self._page.goto(url, wait_until="domcontentloaded", timeout=25000)
+            await self._page.wait_for_timeout(3000)
+
+            current_url = self._page.url.lower()
+            if "login" in current_url or "checkpoint" in current_url or "authwall" in current_url:
+                result.success = False
+                result.error = (
+                    "LinkedIn requires login or encountered an authwall.\n"
+                    "1. Please complete login in the opened Chromium browser window.\n"
+                    "2. Run sync again once logged in.\n"
+                    "Alternative: download your LinkedIn data export (Settings > Data Privacy > Get a copy of your data) "
+                    "and set LINKEDIN_EXPORT_PATH in .env."
+                )
+                return result
+
+            # Parse profile from live page
+            await self._scrape_page(result, url)
+            result.success = True
+            result.count_items()
+            return result
+
+        except Exception as e:
+            result.success = False
+            result.error = (
+                f"Browser access to LinkedIn failed: {e}\n"
+                "Alternative: Download your LinkedIn data export (Settings > Data Privacy > Get a copy of your data) "
+                "and set LINKEDIN_EXPORT_PATH in .env."
+            )
+            return result
+
+    async def _scrape_page(self, result: ConnectorResult, profile_url: str) -> None:
+        """Extract profile information from the loaded LinkedIn page."""
+        page = self._page
+
+        # Name
+        name_el = await page.query_selector("h1.text-heading-xlarge, h1")
+        if name_el:
+            result.profile.name = (await name_el.inner_text()).strip()
+
+        # Headline
+        headline_el = await page.query_selector(".text-body-medium.break-words, div[data-generated-suggestion-target]")
+        if headline_el:
+            result.profile.headline = (await headline_el.inner_text()).strip()
+
+        # About / Summary
+        about_el = await page.query_selector("section:has(#about) .inline-show-more-text, section[data-section='about'] p")
+        if about_el:
+            result.profile.summary = (await about_el.inner_text()).strip()
+
+        # Location
+        loc_el = await page.query_selector(".text-body-small.inline.t-black--light.break-words")
+        if loc_el:
+            result.profile.location = (await loc_el.inner_text()).strip()
+
+        # Experience items
+        exp_items = await page.query_selector_all("section:has(#experience) li.artdeco-list__item")
+        for item in exp_items:
+            text = (await item.inner_text()).strip()
+            lines = [l.strip() for l in text.split("\n") if l.strip()]
+            if len(lines) >= 2:
+                title = lines[0]
+                company = lines[1]
+                dates = lines[2] if len(lines) > 2 else ""
+                desc = "\n".join(lines[3:]) if len(lines) > 3 else ""
+                result.profile.employment.append(Employment(
+                    company=company,
+                    title=title,
+                    start_date=dates,
+                    description=desc,
+                    source=SourceType.LINKEDIN,
+                    source_url=profile_url,
+                ))
+
+        # Education items
+        edu_items = await page.query_selector_all("section:has(#education) li.artdeco-list__item")
+        for item in edu_items:
+            lines = [l.strip() for l in (await item.inner_text()).split("\n") if l.strip()]
+            if lines:
+                school = lines[0]
+                degree = lines[1] if len(lines) > 1 else ""
+                result.profile.education.append(Education(
+                    institution=school,
+                    degree=degree,
+                    source=SourceType.LINKEDIN,
+                ))
+
+        # Skills items
+        skill_items = await page.query_selector_all("section:has(#skills) li.artdeco-list__item")
+        for item in skill_items:
+            lines = [l.strip() for l in (await item.inner_text()).split("\n") if l.strip()]
+            if lines:
+                skill_name = lines[0]
+                result.skills.append(Skill(
+                    name=skill_name,
+                    source=SourceType.LINKEDIN,
+                    evidence="Listed on LinkedIn profile",
+                    source_url=profile_url,
+                ))
 
     async def _import_export(self, path: Path, result: ConnectorResult) -> ConnectorResult:
         """Parse LinkedIn data export (ZIP or extracted directory)."""
