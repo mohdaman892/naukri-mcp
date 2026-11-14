@@ -27,3 +27,6 @@ __all__ = [
     "NaukriConnector",
     "init_connectors",
 ]
+
+# Auto-initialize connectors on package import
+init_connectors()
