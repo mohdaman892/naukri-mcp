@@ -53,7 +53,10 @@ class LinkedInConnector(BaseConnector):
 
         export_path = kwargs.get("export_path") or self._config.linkedin_export_path
         if export_path and Path(export_path).exists():
-            return await self._import_export(Path(export_path), result)
+            path_obj = Path(export_path)
+            if path_obj.suffix.lower() == ".pdf":
+                return await self._import_pdf(path_obj, result)
+            return await self._import_export(path_obj, result)
 
         url = kwargs.get("url") or self._config.linkedin_url
         if not url:
@@ -162,6 +165,41 @@ class LinkedInConnector(BaseConnector):
                     evidence="Listed on LinkedIn profile",
                     source_url=profile_url,
                 ))
+
+    async def _import_pdf(self, path: Path, result: ConnectorResult) -> ConnectorResult:
+        """Parse LinkedIn profile exported via 'Save to PDF'."""
+        try:
+            import pypdf
+
+            reader = pypdf.PdfReader(str(path))
+            full_text = "\n".join(page.extract_text() or "" for page in reader.pages)
+
+            lines = [l.strip() for l in full_text.split("\n") if l.strip()]
+
+            # Look for contact details
+            for i, line in enumerate(lines):
+                if "@" in line and not result.profile.email:
+                    result.profile.email = line
+                if "linkedin.com/in/" in line.lower():
+                    pass
+
+            # Look for Summary section
+            if "Summary" in lines:
+                s_idx = lines.index("Summary")
+                summary_lines = []
+                for l in lines[s_idx + 1:]:
+                    if l in ("Experience", "Top Skills", "Languages", "Certifications", "Education"):
+                        break
+                    summary_lines.append(l)
+                result.profile.summary = " ".join(summary_lines).strip()
+
+            result.success = True
+            result.count_items()
+        except Exception as e:
+            result.success = False
+            result.error = f"Failed to parse LinkedIn PDF: {e}"
+
+        return result
 
     async def _import_export(self, path: Path, result: ConnectorResult) -> ConnectorResult:
         """Parse LinkedIn data export (ZIP or extracted directory)."""
