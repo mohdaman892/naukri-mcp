@@ -92,9 +92,9 @@ def create_server() -> FastMCP:
     # --- Naukri Tools ---
 
     @mcp.tool(name="career_naukri_apply")
-    async def tool_career_naukri_apply(change_ids: list[str] | None = None) -> dict:
-        """Apply approved changes to Naukri. Only previously approved changes are applied."""
-        return await career_naukri_apply(change_ids)
+    async def tool_career_naukri_apply(change_ids: list[str] | None = None, wipe_stale: bool = True) -> dict:
+        """Apply approved changes to Naukri. If wipe_stale is True (default), stale data is cleared first."""
+        return await career_naukri_apply(change_ids, wipe_stale=wipe_stale)
 
     @mcp.tool(name="career_naukri_verify")
     async def tool_career_naukri_verify(change_ids: list[str] | None = None) -> dict:

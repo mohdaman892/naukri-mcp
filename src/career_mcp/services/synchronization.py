@@ -15,8 +15,8 @@ class SynchronizationService:
     def __init__(self):
         self.repo = ProfileRepository()
 
-    async def apply_approved_changes(self, change_ids: list[str] | None = None) -> list[dict]:
-        """Apply only approved changes to Naukri."""
+    async def apply_approved_changes(self, change_ids: list[str] | None = None, wipe_stale: bool = True) -> list[dict]:
+        """Apply only approved changes to Naukri. If wipe_stale is True, stale data is removed first."""
         if change_ids:
             changes = [self.repo.get_change(cid) for cid in change_ids]
             changes = [c for c in changes if c is not None]
@@ -53,7 +53,7 @@ class SynchronizationService:
                 self.repo.update_change_status(change.change_id, ApprovalStatus.PENDING.value)
                 continue
 
-            update_result = await naukri.update_field(field, change.proposed_value)
+            update_result = await naukri.update_field(field, change.proposed_value, wipe_stale=wipe_stale)
 
             if update_result.get("success"):
                 self.repo.update_change_status(

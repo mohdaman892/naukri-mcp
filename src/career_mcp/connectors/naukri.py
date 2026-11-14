@@ -160,7 +160,7 @@ class NaukriConnector(BaseConnector):
 
         return {"profile": profile, "skills": skills}
 
-    async def update_field(self, field: str, value: str) -> dict:
+    async def update_field(self, field: str, value: str, wipe_stale: bool = True) -> dict:
         """
         Attempt to update a specific field on Naukri profile.
         Returns {"success": bool, "message": str}
@@ -168,7 +168,7 @@ class NaukriConnector(BaseConnector):
         supported_fields = {
             "headline": self._update_headline,
             "summary": self._update_summary,
-            "skills": self._update_skills,
+            "skills": lambda val: self._update_skills(val, wipe_stale=wipe_stale),
         }
 
         if field not in supported_fields:
@@ -207,6 +207,7 @@ class NaukriConnector(BaseConnector):
         if not textarea:
             return {"success": False, "message": "Could not find headline textarea.", "status": "unsupported"}
 
+        # Clear stale data completely
         await textarea.fill("")
         await textarea.type(value, delay=20)
 
@@ -214,7 +215,7 @@ class NaukriConnector(BaseConnector):
         if save_btn:
             await save_btn.click()
             await page.wait_for_timeout(2000)
-            return {"success": True, "message": "Headline updated."}
+            return {"success": True, "message": "Headline updated (previous stale headline replaced)."}
 
         return {"success": False, "message": "Could not find save button.", "status": "unsupported"}
 
@@ -234,6 +235,7 @@ class NaukriConnector(BaseConnector):
         if not textarea:
             return {"success": False, "message": "Could not find summary textarea.", "status": "unsupported"}
 
+        # Clear stale data completely
         await textarea.fill("")
         await textarea.type(value, delay=20)
 
@@ -241,12 +243,12 @@ class NaukriConnector(BaseConnector):
         if save_btn:
             await save_btn.click()
             await page.wait_for_timeout(2000)
-            return {"success": True, "message": "Summary updated."}
+            return {"success": True, "message": "Summary updated (previous stale summary replaced)."}
 
         return {"success": False, "message": "Could not find save button.", "status": "unsupported"}
 
-    async def _update_skills(self, value: str) -> dict:
-        """Update skills. Value should be comma-separated skill names to ADD."""
+    async def _update_skills(self, value: str, wipe_stale: bool = True) -> dict:
+        """Update skills. If wipe_stale is True, removes all existing chips first."""
         page = self._page
         await page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=20000)
         await page.wait_for_timeout(2000)
@@ -256,7 +258,19 @@ class NaukriConnector(BaseConnector):
             return {"success": False, "message": "Could not find skills edit button.", "status": "unsupported"}
 
         await edit_btn.click()
-        await page.wait_for_timeout(1000)
+        await page.wait_for_timeout(1500)
+
+        # Wipe existing stale skill chips if requested
+        if wipe_stale:
+            remove_buttons = await page.query_selector_all(
+                ".chip [class*='cross'], .chip [class*='close'], .chip [class*='delete'], .chip a, .chip svg, .chip i"
+            )
+            for btn in remove_buttons:
+                try:
+                    await btn.click()
+                    await page.wait_for_timeout(100)
+                except Exception:
+                    pass
 
         # Find skill input
         skill_input = await page.query_selector("[class*='keySkill'] input, .editForm input[type='text']")
@@ -267,18 +281,50 @@ class NaukriConnector(BaseConnector):
         added = 0
         for skill in new_skills:
             await skill_input.fill(skill)
-            await page.wait_for_timeout(500)
+            await page.wait_for_timeout(400)
             await page.keyboard.press("Enter")
-            await page.wait_for_timeout(300)
+            await page.wait_for_timeout(200)
             added += 1
 
         save_btn = await page.query_selector("button[type='submit'], button:has-text('Save')")
         if save_btn:
             await save_btn.click()
             await page.wait_for_timeout(2000)
-            return {"success": True, "message": f"Added {added} skills."}
+            return {"success": True, "message": f"Wiped stale skills and added {added} fresh skills." if wipe_stale else f"Added {added} skills."}
 
         return {"success": False, "message": "Could not find save button.", "status": "unsupported"}
+
+    async def wipe_all_stale_data(self) -> dict:
+        """Wipe headline, summary, and skills completely from Naukri profile."""
+        await self._ensure_browser()
+        if not await self._check_logged_in():
+            return {"success": False, "message": "Not logged into Naukri."}
+
+        page = self._page
+        results = {}
+
+        # 1. Wipe headline
+        try:
+            h_res = await self._update_headline("")
+            results["headline"] = h_res.get("success", False)
+        except Exception as e:
+            results["headline"] = f"Failed: {e}"
+
+        # 2. Wipe summary
+        try:
+            s_res = await self._update_summary("")
+            results["summary"] = s_res.get("success", False)
+        except Exception as e:
+            results["summary"] = f"Failed: {e}"
+
+        # 3. Wipe skills
+        try:
+            sk_res = await self._update_skills("", wipe_stale=True)
+            results["skills"] = sk_res.get("success", False)
+        except Exception as e:
+            results["skills"] = f"Failed: {e}"
+
+        return {"success": True, "sections_wiped": results}
 
     async def read_current_profile(self) -> dict:
         """Read profile again for verification."""
