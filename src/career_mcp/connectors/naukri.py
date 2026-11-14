@@ -237,9 +237,17 @@ class NaukriConnector(BaseConnector):
         if value:
             await textarea.type(value, delay=15)
 
-        save_btn = await page.query_selector('.action button:has-text("Save"), button.btn-dark-ot:has-text("Save")')
-        if save_btn:
-            await save_btn.click()
+        # Click scoped save button inside the headline form to avoid modal collisions
+        saved = await textarea.evaluate('''t => {
+            const form = t.closest('form') || t.parentElement.parentElement;
+            const btn = Array.from(form.querySelectorAll('button')).find(b => b.innerText.trim() === 'Save');
+            if (btn) {
+                btn.click();
+                return true;
+            }
+            return false;
+        }''')
+        if saved:
             await page.wait_for_timeout(2500)
             return {"success": True, "message": "Headline updated." if value else "Headline wiped."}
 
@@ -287,7 +295,7 @@ class NaukriConnector(BaseConnector):
         await edit_btn.evaluate('e => e.click()')
         await page.wait_for_timeout(2000)
 
-        # Wipe existing stale skill chips using exact verified close buttons
+        # Wipe existing stale skill chips using verified close buttons
         if wipe_stale:
             while True:
                 crosses = await page.query_selector_all('div.chip a.close, div.chip a.material-icons')
@@ -299,26 +307,38 @@ class NaukriConnector(BaseConnector):
                         await page.wait_for_timeout(50)
                     except Exception:
                         pass
-                await page.wait_for_timeout(500)
+                await page.wait_for_timeout(400)
 
-        # If new skills provided, add them via input.sugInp
+        # If new skills provided, add them via input#keySkillSugg and autocomplete
         new_skills = [s.strip() for s in value.split(",") if s.strip()]
         added = 0
         if new_skills:
-            skill_input = await page.query_selector('input.sugInp, input[placeholder*="skill" i]')
-            if skill_input:
+            inp = await page.query_selector('#keySkillSugg, input.sugInp')
+            if inp:
                 for skill in new_skills:
-                    await skill_input.fill(skill)
-                    await page.wait_for_timeout(350)
-                    await page.keyboard.press("Enter")
-                    await page.wait_for_timeout(150)
-                    added += 1
+                    await inp.click()
+                    await inp.fill('')
+                    await inp.type(skill, delay=60)
+                    await page.wait_for_timeout(400)
 
-        save_btn = await page.query_selector('button#saveKeySkills, button.btn-dark-ot:has-text("Save")')
+                    sug_item = await page.query_selector('#sugLst_keySkillSugg li')
+                    if sug_item and await sug_item.is_visible():
+                        try:
+                            await sug_item.evaluate('e => e.click()')
+                            added += 1
+                        except Exception:
+                            await page.keyboard.press('Enter')
+                            added += 1
+                    else:
+                        await page.keyboard.press('Enter')
+                        added += 1
+                    await page.wait_for_timeout(250)
+
+        save_btn = await page.query_selector('#saveKeySkills, button.btn-dark-ot:has-text("Save")')
         if save_btn:
             await save_btn.click()
-            await page.wait_for_timeout(2500)
-            return {"success": True, "message": f"Wiped stale skills and added {added} fresh skills." if added else "All stale skills wiped successfully."}
+            await page.wait_for_timeout(3000)
+            return {"success": True, "message": f"Purged stale skills and updated with {added} fresh skills." if added else "All stale skills wiped successfully."}
 
         return {"success": False, "message": "Could not find save button.", "status": "unsupported"}
 
