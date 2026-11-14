@@ -1,0 +1,30 @@
+sources:
+  linkedin:
+    enabled: true
+    priority: 2
+    type: linkedin
+    description: "LinkedIn professional profile"
+
+  github:
+    enabled: true
+    priority: 3
+    type: github
+    description: "GitHub development profile and repositories"
+
+  portfolio:
+    enabled: true
+    priority: 4
+    type: portfolio
+    description: "Personal portfolio website"
+
+  naukri:
+    enabled: true
+    priority: 1
+    type: naukri
+    description: "Naukri.com target profile"
+
+# Priority: lower number = higher priority for conflict resolution
+# naukri (1) is the current baseline
+# linkedin (2) is the primary professional source
+# github (3) provides technical evidence
+# portfolio (4) supplements with personal projects
