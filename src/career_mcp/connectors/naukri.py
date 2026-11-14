@@ -56,14 +56,38 @@ class NaukriConnector(BaseConnector):
             await self._page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=15000)
             await self._page.wait_for_timeout(2000)
             url = self._page.url
-            # If redirected to login page, not logged in
             if "login" in url.lower() or "register" in url.lower():
                 return False
-            # Check for profile elements
             profile_el = await self._page.query_selector(".widgetHead, .profileHead, [class*='profile']")
             return profile_el is not None
         except Exception:
             return False
+
+    async def wait_for_login(self, timeout_seconds: int = 180) -> bool:
+        """Wait for the user to complete login in the visible browser window."""
+        await self._ensure_browser()
+        if await self._check_logged_in():
+            return True
+
+        print(f"\n[Browser Action Required] Chromium window is open.")
+        print(f"Please log in to your Naukri account (waiting up to {timeout_seconds}s)...")
+        await self._page.goto("https://www.naukri.com/nlogin/login", wait_until="domcontentloaded")
+
+        start_time = asyncio.get_event_loop().time()
+        while asyncio.get_event_loop().time() - start_time < timeout_seconds:
+            await self._page.wait_for_timeout(3000)
+            url = self._page.url.lower()
+            if "profile" in url or "homepage" in url or "my-naukri" in url:
+                # User has logged in, check profile page
+                if await self._check_logged_in():
+                    print("[Success] Logged in to Naukri!")
+                    return True
+            profile_el = await self._page.query_selector(".widgetHead, .profileHead")
+            if profile_el:
+                print("[Success] Logged in to Naukri!")
+                return True
+
+        return False
 
     async def fetch(self, **kwargs) -> ConnectorResult:
         result = ConnectorResult(source_name=self.name)
@@ -294,11 +318,16 @@ class NaukriConnector(BaseConnector):
 
         return {"success": False, "message": "Could not find save button.", "status": "unsupported"}
 
-    async def wipe_all_stale_data(self) -> dict:
+    async def wipe_all_stale_data(self, wait_for_login_prompt: bool = True) -> dict:
         """Wipe headline, summary, and skills completely from Naukri profile."""
         await self._ensure_browser()
         if not await self._check_logged_in():
-            return {"success": False, "message": "Not logged into Naukri."}
+            if wait_for_login_prompt:
+                logged_in = await self.wait_for_login()
+                if not logged_in:
+                    return {"success": False, "message": "Login timeout. Please try again after logging in."}
+            else:
+                return {"success": False, "message": "Not logged into Naukri."}
 
         page = self._page
         results = {}
