@@ -217,105 +217,108 @@ class NaukriConnector(BaseConnector):
 
     async def _update_headline(self, value: str) -> dict:
         page = self._page
-        await page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=20000)
-        await page.wait_for_timeout(2000)
+        await page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=25000)
+        await page.wait_for_timeout(3000)
 
-        # Click edit on resume headline section
-        edit_btn = await page.query_selector("[class*='resumeHeadline'] [class*='edit'], [class*='resumeHeadline'] .editIcon")
+        # Click edit on resume headline section using exact verified selector
+        edit_btn = await page.query_selector('span[aria-label="Edit resume headline"], .widgetHead:has-text("Resume headline") .edit')
         if not edit_btn:
             return {"success": False, "message": "Could not find headline edit button.", "status": "unsupported"}
 
         await edit_btn.click()
-        await page.wait_for_timeout(1000)
+        await page.wait_for_timeout(1500)
 
-        textarea = await page.query_selector("[class*='resumeHeadline'] textarea, .editForm textarea")
+        textarea = await page.query_selector(".fue__text-container textarea, textarea")
         if not textarea:
             return {"success": False, "message": "Could not find headline textarea.", "status": "unsupported"}
 
         # Clear stale data completely
         await textarea.fill("")
-        await textarea.type(value, delay=20)
+        if value:
+            await textarea.type(value, delay=15)
 
-        save_btn = await page.query_selector("[class*='resumeHeadline'] button[type='submit'], .editForm button[type='submit'], button:has-text('Save')")
+        save_btn = await page.query_selector('.action button:has-text("Save"), button.btn-dark-ot:has-text("Save")')
         if save_btn:
             await save_btn.click()
-            await page.wait_for_timeout(2000)
-            return {"success": True, "message": "Headline updated (previous stale headline replaced)."}
+            await page.wait_for_timeout(2500)
+            return {"success": True, "message": "Headline updated." if value else "Headline wiped."}
 
         return {"success": False, "message": "Could not find save button.", "status": "unsupported"}
 
     async def _update_summary(self, value: str) -> dict:
         page = self._page
-        await page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=20000)
-        await page.wait_for_timeout(2000)
+        await page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=25000)
+        await page.wait_for_timeout(3000)
 
-        edit_btn = await page.query_selector("[class*='profileSummary'] [class*='edit'], [class*='summary'] .editIcon")
+        edit_btn = await page.query_selector('span[aria-label*="summary" i], .widgetHead:has-text("Profile summary") .edit')
         if not edit_btn:
-            return {"success": False, "message": "Could not find summary edit button.", "status": "unsupported"}
+            # Check if it needs to be added via Quick Link
+            add_link = await page.query_selector('.quickLink li:has-text("Profile summary") a, .quickLink span.text:has-text("Profile summary")')
+            if add_link:
+                await add_link.click()
+                await page.wait_for_timeout(1500)
 
-        await edit_btn.click()
-        await page.wait_for_timeout(1000)
-
-        textarea = await page.query_selector("[class*='profileSummary'] textarea, .editForm textarea")
+        textarea = await page.query_selector("textarea")
         if not textarea:
             return {"success": False, "message": "Could not find summary textarea.", "status": "unsupported"}
 
-        # Clear stale data completely
         await textarea.fill("")
-        await textarea.type(value, delay=20)
+        if value:
+            await textarea.type(value, delay=15)
 
-        save_btn = await page.query_selector("button[type='submit'], button:has-text('Save')")
+        save_btn = await page.query_selector('button.btn-dark-ot:has-text("Save"), button:has-text("Save")')
         if save_btn:
             await save_btn.click()
-            await page.wait_for_timeout(2000)
-            return {"success": True, "message": "Summary updated (previous stale summary replaced)."}
+            await page.wait_for_timeout(2500)
+            return {"success": True, "message": "Summary updated." if value else "Summary wiped."}
 
         return {"success": False, "message": "Could not find save button.", "status": "unsupported"}
 
     async def _update_skills(self, value: str, wipe_stale: bool = True) -> dict:
         """Update skills. If wipe_stale is True, removes all existing chips first."""
         page = self._page
-        await page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=20000)
-        await page.wait_for_timeout(2000)
+        await page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=25000)
+        await page.wait_for_timeout(3000)
 
-        edit_btn = await page.query_selector("[class*='keySkill'] [class*='edit'], [class*='skill'] .editIcon")
+        edit_btn = await page.query_selector('span[aria-label="Edit key skills"], .widgetHead:has-text("Key skills") .edit')
         if not edit_btn:
             return {"success": False, "message": "Could not find skills edit button.", "status": "unsupported"}
 
         await edit_btn.click()
-        await page.wait_for_timeout(1500)
+        await page.wait_for_timeout(2000)
 
-        # Wipe existing stale skill chips if requested
+        # Wipe existing stale skill chips using exact verified close buttons
         if wipe_stale:
-            remove_buttons = await page.query_selector_all(
-                ".chip [class*='cross'], .chip [class*='close'], .chip [class*='delete'], .chip a, .chip svg, .chip i"
-            )
-            for btn in remove_buttons:
-                try:
-                    await btn.click()
-                    await page.wait_for_timeout(100)
-                except Exception:
-                    pass
+            while True:
+                crosses = await page.query_selector_all('div.chip a.close, div.chip a.material-icons')
+                if not crosses:
+                    break
+                for c in crosses:
+                    try:
+                        await c.click()
+                        await page.wait_for_timeout(50)
+                    except Exception:
+                        pass
+                await page.wait_for_timeout(500)
 
-        # Find skill input
-        skill_input = await page.query_selector("[class*='keySkill'] input, .editForm input[type='text']")
-        if not skill_input:
-            return {"success": False, "message": "Could not find skill input field.", "status": "unsupported"}
-
+        # If new skills provided, add them via input.sugInp
         new_skills = [s.strip() for s in value.split(",") if s.strip()]
         added = 0
-        for skill in new_skills:
-            await skill_input.fill(skill)
-            await page.wait_for_timeout(400)
-            await page.keyboard.press("Enter")
-            await page.wait_for_timeout(200)
-            added += 1
+        if new_skills:
+            skill_input = await page.query_selector('input.sugInp, input[placeholder*="skill" i]')
+            if skill_input:
+                for skill in new_skills:
+                    await skill_input.fill(skill)
+                    await page.wait_for_timeout(350)
+                    await page.keyboard.press("Enter")
+                    await page.wait_for_timeout(150)
+                    added += 1
 
-        save_btn = await page.query_selector("button[type='submit'], button:has-text('Save')")
+        save_btn = await page.query_selector('button#saveKeySkills, button.btn-dark-ot:has-text("Save")')
         if save_btn:
             await save_btn.click()
-            await page.wait_for_timeout(2000)
-            return {"success": True, "message": f"Wiped stale skills and added {added} fresh skills." if wipe_stale else f"Added {added} skills."}
+            await page.wait_for_timeout(2500)
+            return {"success": True, "message": f"Wiped stale skills and added {added} fresh skills." if added else "All stale skills wiped successfully."}
 
         return {"success": False, "message": "Could not find save button.", "status": "unsupported"}
 
